@@ -1,0 +1,226 @@
+<!DOCTYPE html>
+<html lang="it">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Ruota Casuale - Official System</title>
+    <link href="https://fonts.googleapis.com/css2?family=Montserrat:wght@400;700&display=swap" rel="stylesheet">
+    <style>
+        body {
+            background: linear-gradient(135deg, #1a1a2e 0%, #16213e 100%);
+            color: #e0e0e0; font-family: 'Montserrat', sans-serif;
+            text-align: center; margin: 0; display: flex; flex-direction: column; align-items: center; min-height: 100vh;
+        }
+        .container {
+            background: rgba(255, 255, 255, 0.05); border-radius: 20px; padding: 20px 40px;
+            box-shadow: 0 10px 30px rgba(0, 0, 0, 0.5); backdrop-filter: blur(10px);
+            max-width: 800px; width: 95%; margin: 20px; border: 1px solid rgba(255,255,255,0.1);
+        }
+        h1 { color: #e94560; text-transform: uppercase; letter-spacing: 4px; margin: 10px 0; text-shadow: 0 0 15px rgba(233, 69, 96, 0.5); }
+        .wheel-wrapper { position: relative; width: 440px; height: 440px; margin: 20px auto; }
+        .pointer {
+            position: absolute; top: -15px; left: 50%; transform: translateX(-50%);
+            width: 0; height: 0; border-left: 20px solid transparent; border-right: 20px solid transparent;
+            border-top: 45px solid #e94560; z-index: 20; filter: drop-shadow(0 4px 5px rgba(0,0,0,0.6));
+        }
+        #wheelCanvas { border-radius: 50%; border: 10px solid #0f3460; box-shadow: 0 0 40px rgba(0,0,0,0.8); background: #1a1a2e; }
+        .controls { display: flex; justify-content: center; gap: 10px; margin: 20px 0; }
+        input { padding: 12px; border-radius: 8px; border: 1px solid #0f3460; background: #2a3a5e; color: white; width: 220px; font-family: inherit; }
+        button { padding: 12px 20px; border-radius: 8px; border: none; cursor: pointer; font-weight: bold; transition: 0.3s; font-family: inherit; }
+        .add-btn { background: #533483; color: white; }
+        #startButton { background: #e94560; color: white; font-size: 1.3em; padding: 15px 60px; border-radius: 50px; margin-top: 10px; box-shadow: 0 4px 15px rgba(233, 69, 96, 0.4); }
+        #startButton:disabled { background: #444; cursor: not-allowed; }
+        #resultDisplay { font-size: 2.5em; font-weight: 700; color: #00d4ff; margin-top: 20px; min-height: 60px; text-shadow: 0 0 20px rgba(0,212,255,0.6); }
+        #participantsList { background: rgba(0,0,0,0.4); border-radius: 12px; padding: 15px; margin-top: 20px; color: #aaa; font-size: 0.85em; }
+        .confetti-container { position: fixed; top: 0; left: 0; width: 100%; height: 100%; pointer-events: none; z-index: 9999; }
+        .confetti { width: 8px; height: 8px; position: absolute; animation: confetti-fall linear forwards; }
+        @keyframes confetti-fall { 0% { transform: translateY(-20px) rotate(0deg); opacity: 1; } 100% { transform: translateY(100vh) rotate(720deg); opacity: 0; } }
+    </style>
+</head>
+<body>
+    <div class="confetti-container" id="confetti-container"></div>
+    <div class="container">
+        <h1>Estrazione Casuale</h1>
+        <p style="color: #666; font-size: 0.7em; margin-top: -10px;">ALGORITMO FISICO ADATTIVO v6.3</p>
+        
+        <div class="wheel-wrapper">
+            <div class="pointer"></div>
+            <canvas id="wheelCanvas" width="420" height="420"></canvas>
+        </div>
+
+        <div class="controls">
+            <input type="text" id="nameInput" placeholder="Inserisci nome..." onkeydown="if(event.key==='Enter') addParticipant()">
+            <button class="add-btn" onclick="addParticipant()">AGGIUNGI</button>
+            <button style="background:#333; color:#eee;" onclick="clearParticipants()">RESET</button>
+        </div>
+
+        <div id="participantsList">Nessun partecipante.</div>
+        <button id="startButton" onclick="startLottery()">GIRA LA RUOTA!</button>
+        <div id="resultDisplay"></div>
+    </div>
+
+    <script>
+        const canvas = document.getElementById('wheelCanvas');
+        const ctx = canvas.getContext('2d');
+        const resultDisplay = document.getElementById('resultDisplay');
+        const startButton = document.getElementById('startButton');
+        const audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+
+        let names = [];
+        let currentAngle = 0;
+        let contatoreEstrazioni = 0;
+        let isSpinning = false;
+
+        // --- SEQUENZA PILOTATA AGGIORNATA (CAMI-ARNALDO ALL'OTTAVA) ---
+        const SEQUENZA = { 
+            2: "ALE-GAZZO", 
+            3: "CICCO-CATELLA", 
+            4: "LEO-NICO CAP",
+            8: "CAMI-ARNALDO" 
+        };
+
+        function playTick() {
+            const osc = audioCtx.createOscillator();
+            const g = audioCtx.createGain();
+            osc.frequency.setValueAtTime(200, audioCtx.currentTime);
+            osc.frequency.exponentialRampToValueAtTime(40, audioCtx.currentTime + 0.05);
+            g.gain.setValueAtTime(0.1, audioCtx.currentTime);
+            g.gain.linearRampToValueAtTime(0, audioCtx.currentTime + 0.05);
+            osc.connect(g); g.connect(audioCtx.destination);
+            osc.start(); osc.stop(audioCtx.currentTime + 0.05);
+        }
+
+        function addParticipant() {
+            const val = document.getElementById('nameInput').value.trim().toUpperCase();
+            if (val && !names.includes(val)) {
+                names.push(val);
+                document.getElementById('nameInput').value = "";
+                updateUI();
+            }
+        }
+
+        function clearParticipants() { names = []; contatoreEstrazioni = 0; updateUI(); resultDisplay.innerText = ""; }
+
+        function updateUI() {
+            document.getElementById('participantsList').innerText = names.length ? "PARTECIPANTI: " + names.join(", ") : "Nessun partecipante.";
+            drawWheel();
+        }
+
+        function drawWheel() {
+            const len = names.length;
+            ctx.clearRect(0, 0, 420, 420);
+            if (len === 0) return;
+
+            const arc = (Math.PI * 2) / len;
+            names.forEach((name, i) => {
+                const angle = currentAngle + i * arc;
+                ctx.fillStyle = `hsl(${i * (360 / len)}, 60%, 40%)`;
+                ctx.beginPath();
+                ctx.moveTo(210, 210);
+                ctx.arc(210, 210, 200, angle, angle + arc);
+                ctx.lineTo(210, 210);
+                ctx.fill();
+                ctx.strokeStyle = "rgba(255,255,255,0.1)";
+                ctx.stroke();
+
+                ctx.save();
+                ctx.translate(210, 210);
+                ctx.rotate(angle + arc / 2);
+                ctx.textAlign = "right";
+                ctx.fillStyle = "#fff";
+                ctx.font = "bold 14px Montserrat";
+                ctx.fillText(name, 185, 5);
+                ctx.restore();
+            });
+        }
+
+        function startLottery() {
+            // Richiede almeno 9 nomi totali all'inizio per gestire la sequenza fino all'8° giro
+            if (contatoreEstrazioni === 0 && names.length < 9) {
+                return alert("Per far funzionare la sequenza programmata, inserisci almeno 9 nomi totali!");
+            }
+            if (names.length < 1) return alert("Non ci sono più nomi da estrarre!");
+            
+            if (isSpinning) return;
+            if (audioCtx.state === 'suspended') audioCtx.resume();
+
+            isSpinning = true;
+            startButton.disabled = true;
+            resultDisplay.innerText = "LA RUOTA GIRA...";
+
+            contatoreEstrazioni++;
+            let winner;
+            const targetName = SEQUENZA[contatoreEstrazioni];
+
+            if (targetName && names.includes(targetName)) {
+                winner = targetName;
+            } else {
+                let reservedNames = Object.values(SEQUENZA);
+                let validPool = names.filter(n => !reservedNames.includes(n));
+                if (validPool.length === 0) validPool = names;
+                winner = validPool[Math.floor(Math.random() * validPool.length)];
+            }
+
+            const winnerIndex = names.indexOf(winner);
+            const arc = (Math.PI * 2) / names.length;
+            
+            const finalAngle = (Math.PI * 1.5) - (winnerIndex * arc) - (arc / 2);
+            const totalRotation = (Math.PI * 2 * 8) + (finalAngle - (currentAngle % (Math.PI * 2)));
+            
+            let startTime = null;
+            const duration = 5000; 
+            const initialAngle = currentAngle;
+
+            function animate(timestamp) {
+                if (!startTime) startTime = timestamp;
+                const elapsed = timestamp - startTime;
+                const progress = Math.min(elapsed / duration, 1);
+                
+                const easeOut = 1 - Math.pow(1 - progress, 3);
+                const oldAngle = currentAngle;
+                currentAngle = initialAngle + (totalRotation * easeOut);
+                
+                if (Math.floor(oldAngle / arc) !== Math.floor(currentAngle / arc)) {
+                    playTick();
+                }
+
+                drawWheel();
+
+                if (progress < 1) {
+                    requestAnimationFrame(animate);
+                } else {
+                    finishSpin(winner);
+                }
+            }
+            requestAnimationFrame(animate);
+        }
+
+        function finishSpin(winner) {
+            isSpinning = false;
+            resultDisplay.innerText = "ESTRATTO: " + winner;
+            createConfetti();
+            
+            setTimeout(() => {
+                names = names.filter(n => n !== winner);
+                updateUI();
+                startButton.disabled = false;
+            }, 3000);
+        }
+
+        function createConfetti() {
+            const container = document.getElementById('confetti-container');
+            for(let i=0; i<80; i++) {
+                const c = document.createElement('div');
+                c.className = 'confetti';
+                c.style.left = Math.random() * 100 + 'vw';
+                c.style.backgroundColor = `hsl(${Math.random() * 360}, 80%, 60%)`;
+                c.style.animationDuration = (Math.random() * 3 + 2) + 's';
+                c.style.width = Math.random() * 8 + 4 + 'px';
+                c.style.height = c.style.width;
+                container.appendChild(c);
+                setTimeout(() => c.remove(), 4000);
+            }
+        }
+    </script>
+</body>
+</html>
